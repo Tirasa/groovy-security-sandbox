@@ -34,9 +34,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.logging.Level;
@@ -72,30 +72,42 @@ public final class SandboxInterceptor extends GroovyInterceptor {
 
     private static Runnable wrap(final Runnable runnable) {
         List<GroovyInterceptor> interceptors = getApplicableInterceptors();
-        Optional<GroovyInterceptor> interceptor = interceptors.isEmpty()
-                ? Optional.empty() : Optional.of(interceptors.getFirst());
+        if (interceptors.isEmpty()) {
+            return runnable;
+        }
+        GroovyInterceptor interceptor = interceptors.get(0);
 
         return () -> {
-            interceptor.ifPresent(GroovyInterceptor::register);
             try {
-                runnable.run();
-            } finally {
-                interceptor.ifPresent(GroovyInterceptor::unregister);
+                AsyncCallbackWrapper.runIntercepted(interceptor, () -> {
+                    runnable.run();
+                    return null;
+                });
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new IllegalStateException(e);
             }
         };
     }
 
+    @SuppressWarnings("unchecked")
     private static <V> Callable<V> wrap(final Callable<V> callable) {
         List<GroovyInterceptor> interceptors = getApplicableInterceptors();
-        Optional<GroovyInterceptor> interceptor = interceptors.isEmpty()
-                ? Optional.empty() : Optional.of(interceptors.getFirst());
+        if (interceptors.isEmpty()) {
+            return callable;
+        }
+        GroovyInterceptor interceptor = interceptors.get(0);
 
         return () -> {
-            interceptor.ifPresent(GroovyInterceptor::register);
             try {
-                return callable.call();
-            } finally {
-                interceptor.ifPresent(GroovyInterceptor::unregister);
+                return (V) AsyncCallbackWrapper.runIntercepted(interceptor, callable::call);
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Exception e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new ExecutionException(e);
             }
         };
     }
@@ -168,6 +180,9 @@ public final class SandboxInterceptor extends GroovyInterceptor {
         }
 
         Method m = GroovyCallSiteSelector.method(receiver, method, args);
+        if (m != null && AsyncCallbackWrapper.isAsyncReceiver(receiver)) {
+            AsyncCallbackWrapper.wrap(m, args);
+        }
         if (m == null) {
             if (receiver instanceof Number && NUMBER_MATH_NAMES.contains(method)) {
                 // Synthetic methods like Integer.plus(Integer).
@@ -280,6 +295,9 @@ public final class SandboxInterceptor extends GroovyInterceptor {
             final Object... args) throws Throwable {
 
         Method m = GroovyCallSiteSelector.staticMethod(receiver, method, args);
+        if (m != null && AsyncCallbackWrapper.isAsyncStaticReceiver(receiver)) {
+            AsyncCallbackWrapper.wrap(m, args);
+        }
         if (m == null) {
             // TODO consider DefaultGroovyStaticMethods
             throw new SecurityException(
