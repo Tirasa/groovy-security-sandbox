@@ -66,6 +66,10 @@ public final class SandboxInterceptor extends GroovyInterceptor {
 
     private static final Logger LOG = Logger.getLogger(SandboxInterceptor.class.getName());
 
+    static {
+        Groovy6OperatorSupport.install();
+    }
+
     private static Runnable wrap(final Runnable runnable) {
         List<GroovyInterceptor> interceptors = getApplicableInterceptors();
         Optional<GroovyInterceptor> interceptor = interceptors.isEmpty()
